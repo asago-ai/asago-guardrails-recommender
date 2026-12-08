@@ -42,7 +42,12 @@ def test_regex_patterns_compile_and_skip_plain_requests():
 
 def _build(tmp_path, rail_ids, output_rail_ids):
     out = build_option_config(
-        rail_ids, tmp_path / "cfg", [{"role": "user", "content": "x"}], "t-opt1", output_rail_ids=output_rail_ids
+        rail_ids,
+        tmp_path / "cfg",
+        [{"role": "user", "content": "x"}],
+        "t-opt1",
+        llm_base_url="http://test",
+        output_rail_ids=output_rail_ids,
     )
     return yaml.safe_load((out / "config.yaml").read_text())
 

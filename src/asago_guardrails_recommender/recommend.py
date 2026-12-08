@@ -695,6 +695,11 @@ def build_option_config(
 
     # If EXTENDED_RAIL_ID is included, add models and prompts
     if EXTENDED_RAIL_ID in rail_ids:
+        if not llm_base_url:
+            raise ValueError(
+                f"option config '{option_config_id}' includes the LLM judge rail, which needs "
+                "--llm-base-url or env LITELLM_BASE_URL written into its model config"
+            )
         # Add models section
         if "models" not in config:
             config["models"] = []
@@ -751,6 +756,11 @@ def build_option_config(
         # Process each output rail
         for rail_id in output_rail_ids:
             if rail_id == OUTPUT_JUDGE_RAIL_ID:
+                if not llm_base_url:
+                    raise ValueError(
+                        f"option config '{option_config_id}' includes the output judge rail, "
+                        "which needs --llm-base-url or env LITELLM_BASE_URL written into its model config"
+                    )
                 # Add model if not already present
                 if not config.get("models"):
                     parameters = {
@@ -968,6 +978,18 @@ def write_report(
     for status in ["recommended", "low_confidence", "gap"]:
         count = status_counts.get(status, 0)
         lines.append(f"- **{status}:** {count}")
+    if run_meta.get("tagger_model") == "none":
+        n = run_meta.get("deterministic_signal_attacks", 0)
+        lines.append(
+            f"\nDeterministic-only run (`--no-llm`): pattern-based signals matched {n} of "
+            f"{len(recs)} attacks. The rest are gaps because these attacks need the LLM tagger."
+        )
+    failed = run_meta.get("failed_attacks", 0)
+    if failed:
+        lines.append(
+            f"\n**{failed} of {len(recs)} attacks failed during processing** — their gap status "
+            "reflects the failure, not a missing guardrail; see the run log."
+        )
     lines.append("")
 
     # Option 1 rail distribution
@@ -1154,8 +1176,12 @@ def main(argv: list[str] | None = None) -> None:
     pipeline_results_path = args.pipeline_results or os.getenv("ASAGO_PIPELINE_RESULTS")
     disable_thinking = not args.no_thinking_kwargs
 
-    if not args.no_llm and not llm_base_url:
-        raise ValueError("LLM mode requires --llm-base-url or env LITELLM_BASE_URL")
+    # Validate inputs first: a bad path must not surface as an LLM error or an empty run.
+    if pipeline_results_path and not Path(pipeline_results_path).is_dir():
+        raise ValueError(f"pipeline results path is not a directory: {pipeline_results_path}")
+
+    # No upfront LLM check: the tagger fails at its first cache miss and judge
+    # config generation fails when it needs a base URL, each with a clear error.
 
     if not args.run_id:
         args.run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -1195,6 +1221,7 @@ def main(argv: list[str] | None = None) -> None:
         uc: use_case_pii_entities(ctx["use_case_text"], cards) if ctx else [] for uc, ctx in contexts.items()
     }
 
+    failed_attacks = 0
     for i, attack in enumerate(attacks):
         print(f"    [{i + 1}/{len(attacks)}] {attack.short_id}...", end=" ", flush=True)
 
@@ -1222,7 +1249,6 @@ def main(argv: list[str] | None = None) -> None:
 
             # 4. Select
             rec = select(attack, signals, candidates, cards)
-            recs.append(rec)
 
             # Store signals and candidates for JSON output
             all_signals_list[attack.attack_id] = to_dict(signals)
@@ -1261,10 +1287,15 @@ def main(argv: list[str] | None = None) -> None:
                     # Generate test_plan for this option
                     opt.test_plan = _generate_test_plan(opt, attack.short_id, policies.get(attack.use_case))
 
+            # Append only after every step succeeded: the except path appends a
+            # gap rec, so an early append would leave two entries for the attack.
+            recs.append(rec)
+
             print("OK")
 
         except Exception as e:
             print(f"FAILED ({e})")
+            failed_attacks += 1
             # Create a gap recommendation for failed attacks
             rec = Recommendation(
                 attack_id=attack.attack_id,
@@ -1280,6 +1311,11 @@ def main(argv: list[str] | None = None) -> None:
             all_candidates_list[attack.attack_id] = []
 
     print(f"\n[*] Processed {len(recs)}/{len(attacks)} attacks")
+    if failed_attacks:
+        print(
+            f"[!] Warning: {failed_attacks} of {len(attacks)} attacks failed during processing; "
+            "their gap status reflects the failure, not a missing guardrail"
+        )
 
     # Write outputs
     print("[*] Writing outputs...")
@@ -1306,11 +1342,18 @@ def main(argv: list[str] | None = None) -> None:
         json.dump(all_candidates_list, f, indent=2)
 
     # report.md
+    judge_used = any(
+        EXTENDED_RAIL_ID in option.rails or OUTPUT_JUDGE_RAIL_ID in (option.output_rails or [])
+        for rec in recs
+        for option in rec.options
+    )
     run_meta = {
         "date": datetime.now().isoformat(),
         "tagger_model": args.tagger_model if not args.no_llm else "none",
-        "guard_model": args.guard_model,
+        "guard_model": args.guard_model if judge_used else "none",
         "self_check_policies": {uc: p.source for uc, p in sorted(policies.items())} or "generic",
+        "deterministic_signal_attacks": sum(1 for sigs in all_signals_list.values() if sigs),
+        "failed_attacks": failed_attacks,
     }
     write_report(recs, attacks, cards, run_dir, run_meta)
 
@@ -1391,16 +1434,19 @@ def _build_server_configs(
     for policy in (policies or {}).values():
         cfg_name = judge_config_name(policy)
         seen_names.add(cfg_name)
-        build_option_config(
-            [EXTENDED_RAIL_ID],
-            server_dir / cfg_name,
-            [],
-            cfg_name,
-            guard_model,
-            llm_base_url,
-            disable_thinking,
-            self_check_policy=policy,
-        )
+        try:
+            build_option_config(
+                [EXTENDED_RAIL_ID],
+                server_dir / cfg_name,
+                [],
+                cfg_name,
+                guard_model,
+                llm_base_url,
+                disable_thinking,
+                self_check_policy=policy,
+            )
+        except Exception as e:
+            print(f"Warning: Failed to build server config for {cfg_name}: {e}")
 
     # Build one server config per distinct option content (opt.config_id is a content hash)
     for rec in recs:
