@@ -2,6 +2,8 @@
 
 import sys
 
+from .models import MissingLlmConfigError
+
 COMMANDS = {
     "recommend": ("asago_guardrails_recommender.recommend", "Tag attacks, select rails, build NeMo configs"),
     "deploy": ("asago_guardrails_recommender.deploy", "Write Kubernetes manifests for the generated configs"),
@@ -28,4 +30,8 @@ def main() -> None:
         sys.exit(2)
     module = __import__(COMMANDS[name][0], fromlist=["main"])
     sys.argv[0] = f"asago-guardrails-recommender {name}"
-    module.main(argv)
+    try:
+        module.main(argv)
+    except MissingLlmConfigError as e:
+        print(f"error: {e}\n(set LITELLM_BASE_URL, pass --llm-base-url, or use --no-llm)", file=sys.stderr)
+        sys.exit(1)

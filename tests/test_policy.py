@@ -90,6 +90,7 @@ def test_config_uses_use_case_policy(tmp_path):
         tmp_path / "c",
         [],
         "x-opt1",
+        llm_base_url="http://test",
         output_rail_ids=[OUTPUT_JUDGE_RAIL_ID],
         self_check_policy=_policy(),
     )

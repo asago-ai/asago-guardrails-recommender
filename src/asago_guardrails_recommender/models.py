@@ -242,6 +242,17 @@ class Recommendation:
     missing_signals: list[str] = field(default_factory=list)
     tested: bool = False
     untested_reason: str | None = None
+    # Set when the attack failed during processing; the gap is a failure, not a fit result
+    processing_error: str | None = None
+
+
+class MissingLlmConfigError(ValueError):
+    """A run-wide missing LLM endpoint/config (no base URL where one is required).
+
+    Raised at the first point of need (tagger cache miss, judge config build) so the
+    run fails once with a clear message instead of degrading every attack to a gap.
+    Subclasses ValueError so existing handlers that catch ValueError keep working.
+    """
 
 
 @dataclass
@@ -301,6 +312,8 @@ def to_dict(obj: Any) -> Any:
     if isinstance(obj, Recommendation):
         # Handle Recommendation to process options properly
         d = asdict(obj)
+        if d.get("processing_error") is None:
+            d.pop("processing_error", None)
         if "options" in d and isinstance(d["options"], list):
             d["options"] = [to_dict(opt) for opt in obj.options]
         return d

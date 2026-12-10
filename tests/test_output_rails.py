@@ -119,6 +119,7 @@ class TestBuildOptionConfigWithOutputRails:
                 out_dir=out_dir,
                 messages=[{"role": "system", "content": "You are helpful."}],
                 option_config_id="test-opt1-out",
+                llm_base_url="http://test",
                 output_rail_ids=[models.OUTPUT_JUDGE_RAIL_ID],
             )
 
@@ -146,6 +147,7 @@ class TestBuildOptionConfigWithOutputRails:
                 out_dir=out_dir,
                 messages=[{"role": "system", "content": "You are helpful."}],
                 option_config_id="test-email-out",
+                llm_base_url="http://test",
                 output_rail_ids=["pii_EMAIL", models.OUTPUT_JUDGE_RAIL_ID],
             )
 
