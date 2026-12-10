@@ -16,6 +16,7 @@ from .models import (
     REPO_ROOT,
     SIGNAL_VOCABULARY,
     AttackRecord,
+    MissingLlmConfigError,
     RailCard,
     Signal,
 )
@@ -167,7 +168,7 @@ def tag_attack(
     if base_url is None:
         base_url = os.getenv("LITELLM_BASE_URL")
     if not base_url:
-        raise ValueError("LLM tagger requires --llm-base-url or env LITELLM_BASE_URL")
+        raise MissingLlmConfigError("LLM tagger requires --llm-base-url or env LITELLM_BASE_URL")
 
     try:
         llm_result = _call_tagger_llm(attack, deterministic, model, base_url, disable_thinking)

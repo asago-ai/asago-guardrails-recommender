@@ -94,6 +94,42 @@ class TestRecommendRun:
             recs = json.load(f)
         assert len(recs) == 58, f"Expected 58 recommendations, got {len(recs)}"
 
+    def test_missing_llm_config_fails_run_once(self, tmp_path, monkeypatch):
+        """Without an LLM endpoint, a judge-bearing option fails the run once, not per attack."""
+        from asago_guardrails_recommender.models import MissingLlmConfigError
+
+        monkeypatch.delenv("LITELLM_BASE_URL", raising=False)
+        with pytest.raises(MissingLlmConfigError, match="llm-base-url"):
+            recommend.main(
+                [
+                    "--pipeline-results",
+                    str(REPO_ROOT / "examples/pipeline_results"),
+                    "--tag-cache",
+                    str(REPO_ROOT / "examples/tag_cache"),
+                    "--output-rails",
+                    "--run-id",
+                    "no_creds",
+                    "--out",
+                    str(tmp_path / "output"),
+                ]
+            )
+
+    def test_processing_error_field_serialization(self):
+        """processing_error is omitted when None and included when set."""
+        from asago_guardrails_recommender.models import Recommendation, to_dict
+
+        base = dict(
+            attack_id="a",
+            short_id="a",
+            use_case="uc",
+            signals=[],
+            options=[],
+            status="gap",
+        )
+        assert "processing_error" not in to_dict(Recommendation(**base))
+        d = to_dict(Recommendation(**base, processing_error="boom"))
+        assert d["processing_error"] == "boom"
+
     def test_deploy_manifest(self, recommend_run, tmp_path):
         """Deploy manifests from a recommend run."""
         deploy.main(

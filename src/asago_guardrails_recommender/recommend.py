@@ -28,6 +28,7 @@ from .models import (
     RAIL_YAML_DIR,
     AttackRecord,
     Candidate,
+    MissingLlmConfigError,
     Option,
     RailCard,
     Recommendation,
@@ -696,7 +697,7 @@ def build_option_config(
     # If EXTENDED_RAIL_ID is included, add models and prompts
     if EXTENDED_RAIL_ID in rail_ids:
         if not llm_base_url:
-            raise ValueError(
+            raise MissingLlmConfigError(
                 f"option config '{option_config_id}' includes the LLM judge rail, which needs "
                 "--llm-base-url or env LITELLM_BASE_URL written into its model config"
             )
@@ -757,7 +758,7 @@ def build_option_config(
         for rail_id in output_rail_ids:
             if rail_id == OUTPUT_JUDGE_RAIL_ID:
                 if not llm_base_url:
-                    raise ValueError(
+                    raise MissingLlmConfigError(
                         f"option config '{option_config_id}' includes the output judge rail, "
                         "which needs --llm-base-url or env LITELLM_BASE_URL written into its model config"
                     )
@@ -1293,6 +1294,10 @@ def main(argv: list[str] | None = None) -> None:
 
             print("OK")
 
+        except MissingLlmConfigError:
+            # Run-wide config problem, not a bad attack: fail the run once, here,
+            # instead of degrading every judge-bearing attack to a gap.
+            raise
         except Exception as e:
             print(f"FAILED ({e})")
             failed_attacks += 1
@@ -1305,6 +1310,7 @@ def main(argv: list[str] | None = None) -> None:
                 options=[],
                 status="gap",
                 missing_signals=[],
+                processing_error=str(e),
             )
             recs.append(rec)
             all_signals_list[attack.attack_id] = []
